@@ -41,7 +41,8 @@ object MediaStoreHelper {
     fun relativePath(anime: String, season: Int): String =
         "${Environment.DIRECTORY_MOVIES}/${folderName(anime)}/Сезон $season"
 
-    fun fileName(number: Int): String = "Серия %02d.mp4".format(Locale.ROOT, number)
+    fun fileName(season: Int, number: Int): String =
+        "Сезон %d Серия %02d.mp4".format(Locale.ROOT, season, number)
 
     private fun legacyDir(anime: String, season: Int): File =
         File(
@@ -50,7 +51,7 @@ object MediaStoreHelper {
         )
 
     fun exists(context: Context, anime: String, season: Int, number: Int): Boolean {
-        val name = fileName(number)
+        val name = fileName(season, number)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val selection =
                 "${MediaStore.Video.Media.RELATIVE_PATH}=? AND ${MediaStore.Video.Media.DISPLAY_NAME}=?"
@@ -68,7 +69,7 @@ object MediaStoreHelper {
     }
 
     fun open(context: Context, anime: String, season: Int, number: Int): VideoTarget {
-        val name = fileName(number)
+        val name = fileName(season, number)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, name)

@@ -11,7 +11,13 @@ import java.util.concurrent.TimeUnit
  * No login, no MTProto library needed. The preview contains direct video URLs.
  */
 object TelegramScraper {
-    data class RawMessage(val id: Long, val text: String, val videoUrl: String?)
+    data class RawMessage(
+        val id: Long,
+        override val text: String,
+        val videoUrl: String?
+    ) : EpisodeParser.Source {
+        override val messageId: Long get() = id
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)

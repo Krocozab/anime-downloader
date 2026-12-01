@@ -26,6 +26,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var progressBar: ProgressBar
     private lateinit var downloadBtn: Button
+    private lateinit var loginBtn: Button
     private lateinit var prefs: SharedPreferences
 
     private val requestPermission =
@@ -52,10 +53,13 @@ class MainActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
         progressBar = findViewById(R.id.progressBar)
         downloadBtn = findViewById(R.id.downloadBtn)
+        loginBtn = findViewById(R.id.loginBtn)
 
-        // Канал вводится один раз и сохраняется
         channelEdit.setText(prefs.getString(KEY_CHANNEL, ""))
         animeEdit.setText(prefs.getString(KEY_ANIME, ""))
+        if (prefs.getBoolean(LoginActivity.KEY_LOGGED_IN, false)) {
+            loginBtn.text = "Telegram: вы вошли"
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -63,6 +67,9 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.scanBtn).setOnClickListener { scan() }
         downloadBtn.setOnClickListener { startDownload() }
+        loginBtn.setOnClickListener {
+            startActivity(Intent(this, LoginActivity::class.java))
+        }
         findViewById<Button>(R.id.cancelBtn).setOnClickListener {
             sendBroadcast(Intent(DownloadService.ACTION_CANCEL).setPackage(packageName))
             statusText.text = "Отмена..."
@@ -85,10 +92,6 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    /**
-     * Если в первом поле написали название вместо ссылки — считаем его названием аниме.
-     * Канал берётся из поля или из сохранённого значения.
-     */
     private fun resolveInput(): Pair<String, String> {
         val typedChannel = channelEdit.text.toString().trim()
         var typedAnime = animeEdit.text.toString().trim()
@@ -97,7 +100,6 @@ class MainActivity : AppCompatActivity() {
         val looksLikeUsername = normalized.matches(Regex("[A-Za-z0-9_]{3,32}"))
 
         if (normalized.isNotBlank() && !looksLikeUsername) {
-            // Похоже на название аниме, а не на канал
             if (typedAnime.isBlank()) {
                 typedAnime = typedChannel
                 animeEdit.setText(typedAnime)
@@ -111,7 +113,6 @@ class MainActivity : AppCompatActivity() {
             TelegramScraper.normalizeChannel(prefs.getString(KEY_CHANNEL, "").orEmpty())
         }
 
-        // «Монстр ✔ 3 серия 1 сезон» -> «Монстр»
         val animeName = if (typedAnime.isBlank()) {
             ""
         } else {
@@ -144,8 +145,25 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    val messages = TelegramScraper.fetchMessages(channel, 40)
-                    val episodes = EpisodeParser.parse(messages, anime)
+                    val episodes = if (prefs.getBoolean(LoginActivity.KEY_LOGGED_IN, false)) {
+                        val tg = TgTdlib.fetchMessages(
+                            this@MainActivity,
+                            prefs.getInt(LoginActivity.KEY_API_ID, 0),
+                            prefs.getString(LoginActivity.KEY_API_HASH, "").orEmpty(),
+                            channel
+                        ) { message ->
+                            lifecycleScope.launch(Dispatchers.Main) { statusText.text = message }
+                        }
+                        EpisodeParser.parse<TgTdlib.Message>(tg, anime) { msg ->
+                            EpisodeParser.Location(fileId = msg.fileId)
+                        }
+                    } else {
+                        val web = TelegramScraper.fetchMessages(channel, 40)
+                        EpisodeParser.parse<TelegramScraper.RawMessage>(web, anime) { msg ->
+                            EpisodeParser.Location(url = msg.videoUrl)
+                        }
+                    }
+
                     if (episodes.isEmpty()) {
                         "Ничего не найдено. Ожидаемый формат: Название ✔️ 10 серия 2 сезон"
                     } else {

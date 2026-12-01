@@ -72,17 +72,32 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private fun runDownload(channelRaw: String, animeRaw: String) {
+    private suspend fun runDownload(channelRaw: String, animeRaw: String) {
         try {
             val channel = TelegramScraper.normalizeChannel(channelRaw)
             if (channel.isBlank()) throw IOException("Укажите канал")
             val anime = animeRaw.trim()
 
+            val prefs = getSharedPreferences("anidld", MODE_PRIVATE)
+            val loggedIn = prefs.getBoolean(LoginActivity.KEY_LOGGED_IN, false)
+            val apiId = prefs.getInt(LoginActivity.KEY_API_ID, 0)
+            val apiHash = prefs.getString(LoginActivity.KEY_API_HASH, "").orEmpty()
+
             sendStatus("Ищу видео на канале @$channel...", -1)
-            val messages = TelegramScraper.fetchMessages(channel, 80) { page, found ->
-                sendStatus("Страница $page · сообщений: $found", -1)
+
+            val episodes = if (loggedIn) {
+                val messages = TgTdlib.fetchMessages(this, apiId, apiHash, channel) { text ->
+                    sendStatus(text, -1)
+                }
+                EpisodeParser.parse<TgTdlib.Message>(messages, anime) { msg ->
+                    EpisodeParser.Location(fileId = msg.fileId)
+                }
+            } else {
+                val messages = TelegramScraper.fetchMessages(channel, 80) { page, found ->
+                    sendStatus("Страница $page · сообщений: $found", -1)
+                }
+                EpisodeParser.parse(messages, anime) { EpisodeParser.Location(url = it.videoUrl) }
             }
-            val episodes = EpisodeParser.parse(messages, anime)
 
             if (episodes.isEmpty()) {
                 val hint = if (anime.isNotBlank()) {
@@ -90,15 +105,10 @@ class DownloadService : Service() {
                 } else {
                     "Видео с сериями не найдено."
                 }
-                sendStatus(
-                    "$hint Ожидаемый формат: «Название ✔️ N серия M сезон».",
-                    0,
-                    done = true
-                )
+                sendStatus("$hint Ожидаемый формат: «Название ✔️ N серия M сезон».", 0, done = true)
                 return
             }
 
-            // Папка называется так, как пользователь написал; если не написал — как в посте
             val folderAnime = anime.ifBlank { episodes.first().title }.ifBlank { "Аниме" }
             sendStatus("Найдено серий: ${episodes.size}. Папка: $folderAnime", -1)
 
@@ -115,37 +125,52 @@ class DownloadService : Service() {
 
                 sendStatus("$label — загрузка ($completed/${episodes.size})", pct(completed, episodes.size))
                 val target = MediaStoreHelper.open(this, folderAnime, episode.season, episode.number)
+                var finished = false
 
                 try {
-                    val request = Request.Builder().url(episode.videoUrl).build()
-                    client.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-                        val body = response.body ?: throw IOException("Пустой ответ сервера")
-                        val total = body.contentLength()
-                        val buffer = ByteArray(64 * 1024)
-                        var downloaded = 0L
-                        var lastReport = 0L
+                    if (episode.location.fileId != 0) {
+                        TgTdlib.downloadToFile(
+                            this,
+                            apiId,
+                            apiHash,
+                            episode.location.fileId,
+                            target
+                        ) { progress -> sendStatus("$label — $progress%", progress) }
+                        finished = true
+                    } else {
+                        val url = episode.location.url
+                            ?: throw IOException("У видео нет ссылки")
+                        val request = Request.Builder().url(url).build()
+                        client.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                            val body = response.body ?: throw IOException("Пустой ответ сервера")
+                            val total = body.contentLength()
+                            val buffer = ByteArray(64 * 1024)
+                            var downloaded = 0L
+                            var lastReport = 0L
 
-                        body.byteStream().use { input ->
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                if (cancelled) throw IOException("Отменено")
-                                target.stream.write(buffer, 0, read)
-                                downloaded += read
-                                if (total > 0 && downloaded - lastReport >= total / 20) {
-                                    lastReport = downloaded
-                                    val progress = (downloaded * 100 / total).toInt().coerceIn(0, 99)
-                                    sendStatus("$label — $progress%", progress)
+                            body.byteStream().use { input ->
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    if (cancelled) throw IOException("Отменено")
+                                    target.stream.write(buffer, 0, read)
+                                    downloaded += read
+                                    if (total > 0 && downloaded - lastReport >= total / 20) {
+                                        lastReport = downloaded
+                                        val progress = (downloaded * 100 / total).toInt().coerceIn(0, 99)
+                                        sendStatus("$label — $progress%", progress)
+                                    }
                                 }
                             }
                         }
+                        target.finish(true)
+                        finished = true
                     }
-                    target.finish(true)
                     completed++
                     sendStatus("$label — готово ($completed/${episodes.size})", pct(completed, episodes.size))
                 } catch (e: Exception) {
-                    target.finish(false)
+                    if (!finished) target.finish(false)
                     sendStatus("$label — ошибка: ${e.message}", pct(completed, episodes.size))
                 }
             }

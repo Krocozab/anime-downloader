@@ -6,6 +6,15 @@
     <string name="scan">Показать список</string>
     <string name="download">Скачать всё по порядку</string>
     <string name="cancel">Отмена</string>
+    <string name="login">Войти в Telegram</string>
     <string name="intro">Первый раз укажите публичный канал. Дальше пишите только название — приложение найдёт все его серии и скачает по порядку в Фильмы/&lt;Название&gt;/Сезон N/Серия NN.mp4</string>
     <string name="status">Готово к работе</string>
+
+    <string name="login_intro">Вход нужен для каналов, которые скрыли публичный предпросмотр. Создайте приложение на my.telegram.org и введите его api_id и api_hash.</string>
+    <string name="api_id_hint">api_id (цифры)</string>
+    <string name="api_hash_hint">api_hash</string>
+    <string name="phone_hint">Номер телефона, например +79991234567</string>
+    <string name="code_hint">Код из SMS (если пришёл)</string>
+    <string name="password_hint">Пароль 2FA (если запросили)</string>
+    <string name="continue_btn">Продолжить</string>
 </resources>

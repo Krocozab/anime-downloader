@@ -2,12 +2,19 @@ package com.example.anidld
 
 /** Parses titles like:  Код гиас ✔️ 10 серия 2 сезон  */
 object EpisodeParser {
+    interface Source {
+        val text: String
+        val messageId: Long
+    }
+
+    data class Location(val url: String? = null, val fileId: Int = 0)
+
     data class Episode(
         val season: Int,
         val number: Int,
         val title: String,
-        val videoUrl: String,
-        val messageId: Long
+        val messageId: Long,
+        val location: Location
     )
 
     // "Название ✔️ 10 серия 2 сезон"
@@ -27,16 +34,19 @@ object EpisodeParser {
 
     private val enAltPattern = Regex("(?i)(.*?)[\\s,.;:-]*(\\d{1,2})x(\\d{1,3})")
 
-    fun parse(messages: List<TelegramScraper.RawMessage>, requestedAnime: String): List<Episode> {
+    fun <T : Source> parse(
+        messages: List<T>,
+        requestedAnime: String,
+        locator: (T) -> Location
+    ): List<Episode> {
         val parsed = mutableListOf<Episode>()
 
         for (message in messages) {
-            val url = message.videoUrl ?: continue
             val text = message.text.replace('\u00a0', ' ').replace(Regex("\\s+"), " ").trim()
 
-            val values: MatchResult?
-            var season: Int
-            var number: Int
+            val values: MatchResult
+            val season: Int
+            val number: Int
 
             val m1 = ruEpisodeSeason.find(text)
             val m2 = ruSeasonEpisode.find(text)
@@ -68,9 +78,11 @@ object EpisodeParser {
             }
 
             val title = cleanName(values.groupValues[1])
-            if (season < 1) season = 1
+            val effectiveSeason = if (season < 1) 1 else season
             if (number < 1) continue
-            parsed.add(Episode(season, number, title, url, message.id))
+            parsed.add(
+                Episode(effectiveSeason, number, title, message.messageId, locator(message))
+            )
         }
 
         val result = if (requestedAnime.isBlank()) {
@@ -96,16 +108,16 @@ object EpisodeParser {
         return if (match != null) cleanName(match.groupValues[1]) else cleanName(text)
     }
 
+    fun sanitizeFolder(name: String): String {
+        val cleaned = name.replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), " ").trim().trim('.')
+        return cleaned.ifBlank { "Аниме" }
+    }
+
     private fun cleanName(raw: String): String {
         var name = raw.trim()
         name = name.trim(' ', '✔', '✓', '\uFE0F', '-', '—', ':', ',', '.', ';', '*')
         name = name.trim()
         return name.ifBlank { "Аниме" }
-    }
-
-    fun sanitizeFolder(name: String): String {
-        val cleaned = name.replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), " ").trim().trim('.')
-        return cleaned.ifBlank { "Аниме" }
     }
 
     private fun normalizeForCompare(value: String): String =

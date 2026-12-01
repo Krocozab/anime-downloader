@@ -86,6 +86,16 @@ object EpisodeParser {
         return result.sortedWith(compareBy<Episode> { it.season }.thenBy { it.number })
     }
 
+    /** Из «Монстр ✔ 3 серия 1 сезон» вернёт «Монстр». */
+    fun extractAnimeName(input: String): String {
+        val text = input.replace('\u00a0', ' ').replace(Regex("\\s+"), " ").trim()
+        val match = ruEpisodeSeason.find(text)
+            ?: ruSeasonEpisode.find(text)
+            ?: enPattern.find(text)
+            ?: enAltPattern.find(text)
+        return if (match != null) cleanName(match.groupValues[1]) else cleanName(text)
+    }
+
     private fun cleanName(raw: String): String {
         var name = raw.trim()
         name = name.trim(' ', '✔', '✓', '\uFE0F', '-', '—', ':', ',', '.', ';', '*')

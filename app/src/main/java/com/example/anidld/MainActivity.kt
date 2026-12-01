@@ -111,15 +111,24 @@ class MainActivity : AppCompatActivity() {
             TelegramScraper.normalizeChannel(prefs.getString(KEY_CHANNEL, "").orEmpty())
         }
 
+        // «Монстр ✔ 3 серия 1 сезон» -> «Монстр»
+        val animeName = if (typedAnime.isBlank()) {
+            ""
+        } else {
+            val extracted = EpisodeParser.extractAnimeName(typedAnime)
+            if (extracted != typedAnime) animeEdit.setText(extracted)
+            extracted
+        }
+
         if (channel.isNotBlank()) {
             prefs.edit().putString(KEY_CHANNEL, channel).apply()
             channelEdit.setText(channel)
         }
-        if (typedAnime.isNotBlank()) {
-            prefs.edit().putString(KEY_ANIME, typedAnime).apply()
+        if (animeName.isNotBlank()) {
+            prefs.edit().putString(KEY_ANIME, animeName).apply()
         }
 
-        return channel to typedAnime
+        return channel to animeName
     }
 
     private fun scan() {

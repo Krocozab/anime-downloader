@@ -51,6 +51,15 @@ object TelegramScraper {
 
             val html = client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code} при чтении $url")
+                // Если канал закрыл публичный предпросмотр, Telegram редиректит
+                // с /s/... на обычную страницу канала — сообщений там нет
+                val finalUrl = response.request.url.toString()
+                if (!finalUrl.contains("/s/")) {
+                    throw IOException(
+                        "Канал @$channel закрыл публичный предпросмотр. " +
+                            "Нужен вход в Telegram через аккаунт."
+                    )
+                }
                 response.body?.string() ?: throw IOException("Пустой ответ от Telegram")
             }
 

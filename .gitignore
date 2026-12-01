@@ -1,0 +1,15 @@
+# Gradle
+.gradle/
+build/
+app/build/
+gradle-dist/
+gradle-*.zip
+
+# Local IDE / OS
+.idea/
+*.iml
+.DS_Store
+local.properties
+
+# Keep wrapper
+!gradle/wrapper/gradle-wrapper.jar

@@ -28,6 +28,7 @@ class DownloadService : Service() {
         const val EXTRA_TEXT = "text"
         const val EXTRA_PROGRESS = "progress"
         const val EXTRA_DONE = "done"
+        const val EXTRA_FROM_QUEUE = "from_queue"
         private const val CHANNEL_ID = "anidld_downloads"
     }
 
@@ -52,7 +53,8 @@ class DownloadService : Service() {
                 startForeground(1, notification("Запуск...", 0))
                 val channel = intent.getStringExtra(EXTRA_CHANNEL).orEmpty()
                 val anime = intent.getStringExtra(EXTRA_ANIME).orEmpty()
-                scope.launch { runDownload(channel, anime) }
+                val fromQueue = intent.getBooleanExtra(EXTRA_FROM_QUEUE, false)
+                scope.launch { runDownload(channel, anime, fromQueue) }
             }
 
             ACTION_CANCEL -> {
@@ -72,7 +74,7 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun runDownload(channelRaw: String, animeRaw: String) {
+    private suspend fun runDownload(channelRaw: String, animeRaw: String, fromQueue: Boolean) {
         try {
             val channel = TelegramScraper.normalizeChannel(channelRaw)
             if (channel.isBlank()) throw IOException("Укажите канал")
@@ -83,34 +85,48 @@ class DownloadService : Service() {
             val apiId = prefs.getInt(LoginActivity.KEY_API_ID, 0)
             val apiHash = prefs.getString(LoginActivity.KEY_API_HASH, "").orEmpty()
 
-            sendStatus("Ищу видео на канале @$channel...", -1)
-
-            val episodes = if (loggedIn) {
-                val messages = TgTdlib.fetchMessages(this, apiId, apiHash, channel) { text ->
-                    sendStatus(text, -1)
-                }
-                EpisodeParser.parse<TgTdlib.Message>(messages, anime) { msg ->
-                    EpisodeParser.Location(fileId = msg.fileId)
-                }
+            val episodes: List<EpisodeParser.Episode> = if (fromQueue) {
+                DownloadQueue.take()
             } else {
-                val messages = TelegramScraper.fetchMessages(channel, 80) { page, found ->
-                    sendStatus("Страница $page · сообщений: $found", -1)
+                if (apiId == 0 || apiHash.isBlank() && loggedIn) {
+                    throw IOException("Нужен вход в Telegram (api_id / api_hash)")
                 }
-                EpisodeParser.parse(messages, anime) { EpisodeParser.Location(url = it.videoUrl) }
+
+                sendStatus("Ищу видео на канале @$channel...", -1)
+
+                val fetched = if (loggedIn) {
+                    val messages = TgTdlib.fetchMessages(this, apiId, apiHash, channel) { text ->
+                        sendStatus(text, -1)
+                    }
+                    EpisodeParser.parse<TgTdlib.Message>(messages, anime) { msg ->
+                        EpisodeParser.Location(fileId = msg.fileId)
+                    }
+                } else {
+                    val messages = TelegramScraper.fetchMessages(channel, 80) { page, found ->
+                        sendStatus("Страница $page · сообщений: $found", -1)
+                    }
+                    EpisodeParser.parse(messages, anime) { EpisodeParser.Location(url = it.videoUrl) }
+                }
+
+                if (fetched.isEmpty()) {
+                    val hint = if (anime.isNotBlank()) {
+                        "По названию «$anime» на канале @$channel ничего не найдено."
+                    } else {
+                        "Видео с сериями не найдено."
+                    }
+                    sendStatus("$hint Ожидаемый формат: «Название ✔️ N серия M сезон».", 0, done = true)
+                    return
+                }
+                fetched
             }
 
             if (episodes.isEmpty()) {
-                val hint = if (anime.isNotBlank()) {
-                    "По названию «$anime» на канале @$channel ничего не найдено."
-                } else {
-                    "Видео с сериями не найдено."
-                }
-                sendStatus("$hint Ожидаемый формат: «Название ✔️ N серия M сезон».", 0, done = true)
+                sendStatus("Нет серий для скачивания", 0, done = true)
                 return
             }
 
             val folderAnime = anime.ifBlank { episodes.first().title }.ifBlank { "Аниме" }
-            sendStatus("Найдено серий: ${episodes.size}. Папка: $folderAnime", -1)
+            sendStatus("Серий к загрузке: ${episodes.size}. Папка: $folderAnime", -1)
 
             var completed = 0
             for (episode in episodes) {

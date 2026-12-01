@@ -1,6 +1,7 @@
 package com.example.anidld
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -28,6 +29,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var downloadBtn: Button
     private lateinit var loginBtn: Button
     private lateinit var prefs: SharedPreferences
+
+    /** Последнее отсканированное список серий (для выбора конкретных). */
+    private var lastEpisodes: List<EpisodeParser.Episode> = emptyList()
 
     private val requestPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -66,7 +70,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.scanBtn).setOnClickListener { scan() }
-        downloadBtn.setOnClickListener { startDownload() }
+        downloadBtn.setOnClickListener { startDownloadOrChoose() }
         loginBtn.setOnClickListener {
             startActivity(Intent(this, LoginActivity::class.java))
         }
@@ -142,6 +146,8 @@ class MainActivity : AppCompatActivity() {
 
         progressBar.isIndeterminate = true
         statusText.text = "Ищу видео..."
+        lastEpisodes = emptyList()
+        downloadBtn.isEnabled = false
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
@@ -167,6 +173,7 @@ class MainActivity : AppCompatActivity() {
                     if (episodes.isEmpty()) {
                         "Ничего не найдено. Ожидаемый формат: Название ✔️ 10 серия 2 сезон"
                     } else {
+                        lastEpisodes = episodes
                         "Найдено серий: ${episodes.size}\n" + episodes.joinToString("\n") {
                             "С${it.season}E${String.format("%02d", it.number)} — ${it.title}"
                         }
@@ -178,10 +185,12 @@ class MainActivity : AppCompatActivity() {
             statusText.text = result
             progressBar.isIndeterminate = false
             progressBar.progress = 0
+            downloadBtn.isEnabled = lastEpisodes.isNotEmpty()
         }
     }
 
-    private fun startDownload() {
+    /** Либо скачивает всё (если список ещё не сканирован), либо предлагает выбрать серии. */
+    private fun startDownloadOrChoose() {
         val (channel, anime) = resolveInput()
         if (channel.isBlank()) {
             Toast.makeText(this, "Укажите канал один раз — он сохранится", Toast.LENGTH_SHORT).show()
@@ -189,6 +198,60 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        if (lastEpisodes.isEmpty()) {
+            startDownload(channel, anime)
+            return
+        }
+
+        showSelectionDialog(lastEpisodes, channel, anime)
+    }
+
+    private fun showSelectionDialog(
+        episodes: List<EpisodeParser.Episode>,
+        channel: String,
+        anime: String
+    ) {
+        // Сгруппируем по сезонам и отсортируем
+        val bySeason = episodes.groupBy { it.season }
+        val seasons = bySeason.keys.sorted()
+        val flat = mutableListOf<Triple<Int, Int, EpisodeParser.Episode>>()
+        for (season in seasons) {
+            val eps = bySeason[season] ?: emptyList()
+            for (index in eps.indices) {
+                flat.add(Triple(season, index, eps[index]))
+            }
+        }
+        val names = flat.map { (season, _, ep) ->
+            "Сезон $season · Серия ${ep.number} — ${ep.title}"
+        }.toTypedArray()
+
+        val checked = BooleanArray(names.size)
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Выберите серии для скачивания")
+            .setMultiChoiceItems(names, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("Скачать выбранные") { _, _ ->
+                val selected = checked.indices.filter { checked[it] }.map { flat[it].third }
+                if (selected.isEmpty()) {
+                    Toast.makeText(this, "Ничего не выбрано", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                DownloadQueue.set(selected)
+                startDownloadFromQueue(channel, anime)
+            }
+            .setNegativeButton("Отмена", null)
+            .setNeutralButton("Выбрать все") { _, _ ->
+                for (i in checked.indices) checked[i] = true
+                // Пересоздаём диалог с отметками — проще показать заново
+                showSelectionDialog(episodes, channel, anime)
+            }
+
+        builder.show()
+    }
+
+    private fun startDownload(channel: String, anime: String) {
         val intent = Intent(this, DownloadService::class.java).apply {
             action = DownloadService.ACTION_START
             putExtra(DownloadService.EXTRA_CHANNEL, channel)
@@ -200,6 +263,23 @@ class MainActivity : AppCompatActivity() {
             startService(intent)
         }
         statusText.text = "Загрузка запущена. Все серии скачиваются по порядку — следите за уведомлением."
+        progressBar.progress = 0
+        downloadBtn.isEnabled = false
+    }
+
+    private fun startDownloadFromQueue(channel: String, anime: String) {
+        val intent = Intent(this, DownloadService::class.java).apply {
+            action = DownloadService.ACTION_START
+            putExtra(DownloadService.EXTRA_CHANNEL, channel)
+            putExtra(DownloadService.EXTRA_ANIME, anime)
+            putExtra(DownloadService.EXTRA_FROM_QUEUE, true)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+        statusText.text = "Загрузка выбранных серий запущена — следите за уведомлением."
         progressBar.progress = 0
         downloadBtn.isEnabled = false
     }

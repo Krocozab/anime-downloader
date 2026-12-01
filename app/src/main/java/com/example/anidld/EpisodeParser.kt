@@ -1,5 +1,7 @@
 package com.example.anidld
 
+import java.io.Serializable
+
 /** Parses titles like:  Код гиас ✔️ 10 серия 2 сезон  */
 object EpisodeParser {
     interface Source {
@@ -15,7 +17,7 @@ object EpisodeParser {
         val title: String,
         val messageId: Long,
         val location: Location
-    )
+    ) : Serializable
 
     // "Название ✔️ 10 серия 2 сезон"
     private val ruEpisodeSeason = Regex(

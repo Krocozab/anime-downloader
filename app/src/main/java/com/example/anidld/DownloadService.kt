@@ -10,6 +10,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -40,6 +41,7 @@ class DownloadService : Service() {
 
     @Volatile
     private var cancelled = false
+    private var downloadJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -54,12 +56,14 @@ class DownloadService : Service() {
                 val channel = intent.getStringExtra(EXTRA_CHANNEL).orEmpty()
                 val anime = intent.getStringExtra(EXTRA_ANIME).orEmpty()
                 val fromQueue = intent.getBooleanExtra(EXTRA_FROM_QUEUE, false)
-                scope.launch { runDownload(channel, anime, fromQueue) }
+                downloadJob = scope.launch { runDownload(channel, anime, fromQueue) }
             }
 
             ACTION_CANCEL -> {
                 cancelled = true
+                downloadJob?.cancel()
                 sendStatus("Отмена...", -1)
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         }
@@ -150,8 +154,10 @@ class DownloadService : Service() {
                             apiId,
                             apiHash,
                             episode.location.fileId,
-                            target
-                        ) { progress -> sendStatus("$label — $progress%", progress) }
+                            target,
+                            { progress -> sendStatus("$label — $progress%", progress) },
+                            { cancelled }
+                        )
                         finished = true
                     } else {
                         val url = episode.location.url
@@ -199,6 +205,7 @@ class DownloadService : Service() {
         } catch (e: Exception) {
             sendStatus("Ошибка: ${e.message}", -1, done = true)
         } finally {
+            downloadJob = null
             stopForeground(Service.STOP_FOREGROUND_REMOVE)
             stopSelf()
         }

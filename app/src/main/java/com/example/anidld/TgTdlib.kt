@@ -143,7 +143,8 @@ object TgTdlib {
         apiHash: String,
         fileId: Int,
         target: VideoTarget,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        isCancelled: () -> Boolean
     ) {
         val client = clientFor(context, apiId, apiHash)
         if (authState(client) !is TdApi.AuthorizationStateReady) {
@@ -156,6 +157,7 @@ object TgTdlib {
         var lastProgress = -1
         var lastFile: TdApi.File? = null
         while (System.currentTimeMillis() < deadline) {
+            if (isCancelled()) throw IOException("Отменено")
             val file = send(client, TdApi.GetFile(fileId))
             lastFile = file
             val total = file.expectedSize
@@ -170,6 +172,8 @@ object TgTdlib {
             if (file.local?.isDownloadingCompleted == true) break
             delay(500)
         }
+
+        if (isCancelled()) throw IOException("Отменено")
 
         val path = lastFile?.local?.path?.takeIf { it.isNotBlank() && File(it).exists() }
             ?: throw IOException("Видео не скачалось")

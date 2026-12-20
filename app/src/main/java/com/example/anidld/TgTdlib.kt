@@ -30,6 +30,7 @@ object TgTdlib {
         return dir
     }
 
+    @Synchronized
     fun clientFor(context: Context, apiId: Int, apiHash: String): Client {
         val key = apiId to apiHash
         if (cachedClient != null && cachedKey == key) return cachedClient!!
@@ -115,9 +116,10 @@ object TgTdlib {
 
         val result = mutableListOf<Message>()
         var fromMessageId = 0L
-        repeat(120) { page ->
+        for (page in 0 until 120) {
             val history = send(client, TdApi.GetChatHistory(chat.id, fromMessageId, 0, 100, false))
-            if (history.messages.isEmpty()) return@repeat
+            if (history.messages.isEmpty()) break
+            val previousMessageId = fromMessageId
             for (message in history.messages) {
                 fromMessageId = message.id
                 val content = message.content as? TdApi.MessageVideo ?: continue
@@ -132,9 +134,9 @@ object TgTdlib {
                 )
             }
             onStatus("Страница ${page + 1}: видео найдено ${result.size}")
-            if (history.messages.size < 100) return@repeat
+            if (fromMessageId == previousMessageId) break
         }
-        return result.sortedByDescending { it.messageId }
+        return result.distinctBy { it.messageId }.sortedByDescending { it.messageId }
     }
 
     suspend fun downloadToFile(
@@ -174,6 +176,11 @@ object TgTdlib {
         }
 
         if (isCancelled()) throw IOException("Отменено")
+
+        if (lastFile?.local?.isDownloadingCompleted != true) {
+            client.send(TdApi.CancelDownloadFile(fileId, false), { })
+            throw IOException("Истекло время загрузки видео")
+        }
 
         val path = lastFile?.local?.path?.takeIf { it.isNotBlank() && File(it).exists() }
             ?: throw IOException("Видео не скачалось")

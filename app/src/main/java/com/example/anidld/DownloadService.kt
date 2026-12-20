@@ -51,6 +51,7 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                if (downloadJob?.isActive == true) return START_NOT_STICKY
                 cancelled = false
                 startForeground(1, notification("Запуск...", 0))
                 val channel = intent.getStringExtra(EXTRA_CHANNEL).orEmpty()
@@ -92,7 +93,7 @@ class DownloadService : Service() {
             val episodes: List<EpisodeParser.Episode> = if (fromQueue) {
                 DownloadQueue.take()
             } else {
-                if (apiId == 0 || apiHash.isBlank() && loggedIn) {
+                if (loggedIn && (apiId == 0 || apiHash.isBlank())) {
                     throw IOException("Нужен вход в Telegram (api_id / api_hash)")
                 }
 
@@ -135,16 +136,17 @@ class DownloadService : Service() {
             var completed = 0
             for (episode in episodes) {
                 if (cancelled) break
+                val episodeFolder = anime.ifBlank { episode.title }
                 val label = "Сезон ${episode.season} · Серия ${episode.number}"
 
-                if (MediaStoreHelper.exists(this, folderAnime, episode.season, episode.number)) {
+                if (MediaStoreHelper.exists(this, episodeFolder, episode.season, episode.number)) {
                     completed++
                     sendStatus("$label — уже есть, пропуск ($completed/${episodes.size})", pct(completed, episodes.size))
                     continue
                 }
 
                 sendStatus("$label — загрузка ($completed/${episodes.size})", pct(completed, episodes.size))
-                val target = MediaStoreHelper.open(this, folderAnime, episode.season, episode.number)
+                val target = MediaStoreHelper.open(this, episodeFolder, episode.season, episode.number)
                 var finished = false
 
                 try {

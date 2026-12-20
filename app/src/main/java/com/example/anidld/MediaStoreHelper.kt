@@ -15,13 +15,15 @@ import java.util.Locale
 class VideoTarget(
     val uri: Uri?,
     val stream: OutputStream,
-    private val context: Context
+    private val context: Context,
+    private val legacyFile: File? = null
 ) {
     fun finish(success: Boolean) {
         try {
             stream.close()
         } catch (_: IOException) {
         }
+        if (!success) legacyFile?.delete()
         if (uri != null) {
             val values = ContentValues()
             if (success) {
@@ -39,7 +41,7 @@ object MediaStoreHelper {
     fun folderName(anime: String): String = EpisodeParser.sanitizeFolder(anime)
 
     fun relativePath(anime: String, season: Int): String =
-        "${Environment.DIRECTORY_MOVIES}/${folderName(anime)}/Сезон $season"
+        "${Environment.DIRECTORY_MOVIES}/${folderName(anime)}/Сезон $season/"
 
     fun fileName(season: Int, number: Int): String =
         "Сезон %d Серия %02d.mp4".format(Locale.ROOT, season, number)
@@ -79,13 +81,19 @@ object MediaStoreHelper {
             }
             val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
                 ?: throw IOException("Не удалось создать файл в папке Фильмы")
-            val stream = context.contentResolver.openOutputStream(uri)
-                ?: throw IOException("Не удалось открыть файл для записи")
+            val stream = try {
+                context.contentResolver.openOutputStream(uri)
+                    ?: throw IOException("Не удалось открыть файл для записи")
+            } catch (e: Exception) {
+                context.contentResolver.delete(uri, null, null)
+                throw e
+            }
             return VideoTarget(uri, stream, context)
         } else {
             val dir = legacyDir(anime, season)
             if (!dir.exists() && !dir.mkdirs()) throw IOException("Не удалось создать папку $dir")
-            return VideoTarget(null, FileOutputStream(File(dir, name)), context)
+            val file = File(dir, name)
+            return VideoTarget(null, FileOutputStream(file), context, file)
         }
     }
 }

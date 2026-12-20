@@ -16,6 +16,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -75,7 +76,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, LoginActivity::class.java))
         }
         findViewById<Button>(R.id.cancelBtn).setOnClickListener {
-            sendBroadcast(Intent(DownloadService.ACTION_CANCEL).setPackage(packageName))
+            startService(Intent(this, DownloadService::class.java).setAction(DownloadService.ACTION_CANCEL))
             statusText.text = "Отмена..."
             progressBar.progress = 0
         }
@@ -84,11 +85,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         val filter = IntentFilter(DownloadService.BROADCAST)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(receiver, filter)
-        }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onStop() {
@@ -209,7 +206,8 @@ class MainActivity : AppCompatActivity() {
     private fun showSelectionDialog(
         episodes: List<EpisodeParser.Episode>,
         channel: String,
-        anime: String
+        anime: String,
+        selectAll: Boolean = false
     ) {
         // Сгруппируем по сезонам и отсортируем
         val bySeason = episodes.groupBy { it.season }
@@ -225,7 +223,7 @@ class MainActivity : AppCompatActivity() {
             "Сезон $season · Серия ${ep.number} — ${ep.title}"
         }.toTypedArray()
 
-        val checked = BooleanArray(names.size)
+        val checked = BooleanArray(names.size) { selectAll }
 
         val builder = AlertDialog.Builder(this)
             .setTitle("Выберите серии для скачивания")
@@ -243,9 +241,7 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Отмена", null)
             .setNeutralButton("Выбрать все") { _, _ ->
-                for (i in checked.indices) checked[i] = true
-                // Пересоздаём диалог с отметками — проще показать заново
-                showSelectionDialog(episodes, channel, anime)
+                showSelectionDialog(episodes, channel, anime, selectAll = true)
             }
 
         builder.show()
